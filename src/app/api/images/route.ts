@@ -1,49 +1,54 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-
-const BUCKET = "diary-images";
-const SIGNED_URL_TTL = 60 * 60; // 1 小时
+import { isUuid, requireApiOwner } from "@/lib/http";
+import { getImage, saveImage, validateImageFile } from "@/lib/images";
 
 /**
- * GET /api/images?path=<user_id>/<file>
- * 校验登录用户后，为私有桶中的图片生成 1 小时有效的签名 URL 并重定向。
- * Markdown 中保存的是本接口地址，因此图片链接不会过期，且始终保持私有。
+ * GET /api/images?id=<uuid>
+ * 校验登录主人后直接返回私有图片字节。
  */
 export async function GET(request: NextRequest) {
-  const supabase = await createClient();
-  if (!supabase) {
-    return NextResponse.json({ error: "Supabase 未配置" }, { status: 503 });
-  }
+  const auth = await requireApiOwner(request);
+  if ("response" in auth) return auth.response;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "未登录" }, { status: 401 });
-  }
-
-  const path = request.nextUrl.searchParams.get("path") ?? "";
-  if (
-    !path ||
-    !path.startsWith(`${user.id}/`) ||
-    path.includes("..") ||
-    path.includes("\\") ||
-    path.includes("//") ||
-    /[\u0000-\u001f]/.test(path)
-  ) {
+  const id = request.nextUrl.searchParams.get("id") ?? "";
+  if (!isUuid(id)) {
     return NextResponse.json({ error: "无权访问该图片" }, { status: 403 });
   }
 
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .createSignedUrl(path, SIGNED_URL_TTL);
-
-  if (error || !data?.signedUrl) {
+  const image = await getImage(auth.owner.sub, id);
+  if (!image) {
     return NextResponse.json({ error: "图片不存在" }, { status: 404 });
   }
 
-  const response = NextResponse.redirect(data.signedUrl, 302);
-  // 不缓存重定向：退出登录后浏览器不能再凭缓存拿到签名链接
-  response.headers.set("Cache-Control", "private, no-store");
-  return response;
+  return new NextResponse(new Uint8Array(image.bytes), {
+    status: 200,
+    headers: {
+      "Content-Type": image.contentType,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+/**
+ * POST /api/images
+ * 接收 multipart 图片并写入持久化存储。
+ */
+export async function POST(request: NextRequest) {
+  const auth = await requireApiOwner(request);
+  if ("response" in auth) return auth.response;
+
+  const form = await request.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) {
+    return NextResponse.json({ error: "请选择图片文件" }, { status: 400 });
+  }
+
+  const problem = validateImageFile(file);
+  if (problem) {
+    return NextResponse.json({ error: problem }, { status: 400 });
+  }
+
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const id = await saveImage(auth.owner.sub, file.type, bytes);
+  return NextResponse.json({ id, url: `/api/images?id=${id}` }, { status: 201 });
 }

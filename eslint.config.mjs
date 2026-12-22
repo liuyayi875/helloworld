@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 平台生成的身份校验助手，由 publish-app 维护
+    "cursor/identity.ts",
   ]),
 ]);
 

@@ -2,11 +2,9 @@
 
 import { useCallback, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
 import { MOODS, type DiaryEntry, type DiaryEntryInput } from "@/types/diary";
 
-const BUCKET = "diary-images";
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -35,15 +33,6 @@ function parseTags(input: string): string[] {
   );
 }
 
-function safeFileName(name: string): string {
-  const cleaned = name
-    .replace(/[^\w.\-]+/g, "_") // 去掉空格、中文、斜杠等
-    .replace(/\.{2,}/g, ".") // 去掉 ".."
-    .replace(/^[._]+/, "") // 去掉开头的点/下划线
-    .slice(-80);
-  return cleaned || "image";
-}
-
 interface Props {
   /** 传入则为编辑模式 */
   entry?: DiaryEntry;
@@ -68,73 +57,14 @@ export default function MarkdownEditor({ entry }: Props) {
 
   const insertAtCursor = useCallback((text: string) => {
     const el = textareaRef.current;
-    setContent((prev) => {
-      if (!el) return prev + (prev.endsWith("\n") || prev === "" ? "" : "\n") + text + "\n";
-      const start = el.selectionStart ?? prev.length;
-      const end = el.selectionEnd ?? prev.length;
-      const before = prev.slice(0, start);
-      const after = prev.slice(end);
-      const prefix = before && !before.endsWith("\n") ? "\n" : "";
-      const next = before + prefix + text + "\n" + after;
-      requestAnimationFrame(() => {
-        const pos = (before + prefix + text + "\n").length;
-        el.focus();
-        el.setSelectionRange(pos, pos);
-      });
-      return next;
-    });
+    setContent((prev) => insertMarkdown(prev, text, el));
   }, []);
 
   const uploadImages = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return;
-      const images = files.filter((f) => f.type.startsWith("image/"));
-      if (images.length === 0) {
-        setError("只能上传图片文件");
-        return;
-      }
-      setError(null);
-      setUploading(true);
-      try {
-        const supabase = createClient();
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        if (!user) {
-          router.replace("/login");
-          return;
-        }
-        const problems: string[] = [];
-        for (const file of images) {
-          const label = file.name || "图片";
-          if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-            problems.push("「" + label + "」不是支持的图片格式（支持 JPG / PNG / GIF / WebP / AVIF / HEIC）");
-            continue;
-          }
-          if (file.size > MAX_IMAGE_BYTES) {
-            problems.push("「" + label + "」超过 10MB，已跳过");
-            continue;
-          }
-          const subtype = file.type.split("/")[1] || "png";
-          const ext = file.name.includes(".") ? "" : "." + (subtype === "jpeg" ? "jpg" : subtype);
-          const path = user.id + "/" + Date.now() + "-" + safeFileName(file.name) + ext;
-          const { error: uploadError } = await supabase.storage
-            .from(BUCKET)
-            .upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type });
-          if (uploadError) {
-            problems.push("「" + label + "」上传失败：" + uploadError.message);
-            continue;
-          }
-          insertAtCursor("![图片](/api/images?path=" + encodeURIComponent(path) + ")");
-        }
-        if (problems.length > 0) setError(problems.join("；"));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "图片上传失败");
-      } finally {
-        setUploading(false);
-      }
+      await uploadAndInsert({ files, insertAtCursor, setError, setUploading });
     },
-    [insertAtCursor, router],
+    [insertAtCursor],
   );
 
   function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
@@ -166,15 +96,6 @@ export default function MarkdownEditor({ entry }: Props) {
     }
     setSaving(true);
     try {
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        router.replace("/login");
-        return;
-      }
-
       const payload: DiaryEntryInput = {
         title: title.trim(),
         content,
@@ -182,25 +103,8 @@ export default function MarkdownEditor({ entry }: Props) {
         tags: parseTags(tagsInput),
         mood: mood || null,
       };
-
-      if (isEdit && entry) {
-        const { data: updated, error: updateError } = await supabase
-          .from("entries")
-          .update(payload)
-          .eq("id", entry.id)
-          .select("id");
-        if (updateError) throw new Error(updateError.message);
-        if (!updated || updated.length === 0) throw new Error("没有找到这篇日志，可能已被删除");
-        router.push(`/entries/${entry.id}`);
-      } else {
-        const { data, error: insertError } = await supabase
-          .from("entries")
-          .insert({ ...payload, user_id: user.id })
-          .select("id")
-          .single();
-        if (insertError) throw new Error(insertError.message);
-        router.push(`/entries/${data.id}`);
-      }
+      const saved = await saveEntry(payload, isEdit ? entry?.id : undefined);
+      router.push(`/entries/${saved.id}`);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? "保存失败：" + err.message : "保存失败");
@@ -328,4 +232,81 @@ export default function MarkdownEditor({ entry }: Props) {
       </div>
     </form>
   );
+}
+
+function insertMarkdown(prev: string, text: string, el: HTMLTextAreaElement | null): string {
+  if (!el) return prev + (prev.endsWith("\n") || prev === "" ? "" : "\n") + text + "\n";
+  const start = el.selectionStart ?? prev.length;
+  const end = el.selectionEnd ?? prev.length;
+  const before = prev.slice(0, start);
+  const after = prev.slice(end);
+  const prefix = before && !before.endsWith("\n") ? "\n" : "";
+  const next = before + prefix + text + "\n" + after;
+  requestAnimationFrame(() => {
+    const pos = (before + prefix + text + "\n").length;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  });
+  return next;
+}
+
+async function uploadAndInsert(opts: {
+  files: File[];
+  insertAtCursor: (text: string) => void;
+  setError: (value: string | null) => void;
+  setUploading: (value: boolean) => void;
+}) {
+  const { files, insertAtCursor, setError, setUploading } = opts;
+  if (files.length === 0) return;
+  const images = files.filter((f) => f.type.startsWith("image/"));
+  if (images.length === 0) {
+    setError("只能上传图片文件");
+    return;
+  }
+  setError(null);
+  setUploading(true);
+  try {
+    const problems: string[] = [];
+    for (const file of images) {
+      const problem = await uploadOne(file, insertAtCursor);
+      if (problem) problems.push(problem);
+    }
+    if (problems.length > 0) setError(problems.join("；"));
+  } catch (err) {
+    setError(err instanceof Error ? err.message : "图片上传失败");
+  } finally {
+    setUploading(false);
+  }
+}
+
+async function uploadOne(file: File, insertAtCursor: (text: string) => void): Promise<string | null> {
+  const label = file.name || "图片";
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    return "「" + label + "」不是支持的图片格式（支持 JPG / PNG / GIF / WebP / AVIF / HEIC）";
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    return "「" + label + "」超过 10MB，已跳过";
+  }
+  const form = new FormData();
+  form.set("file", file);
+  const response = await fetch("/api/images", { method: "POST", body: form });
+  const body = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!response.ok || !body.url) {
+    return "「" + label + "」上传失败：" + (body.error || "未知错误");
+  }
+  insertAtCursor("![图片](" + body.url + ")");
+  return null;
+}
+
+async function saveEntry(payload: DiaryEntryInput, id?: string): Promise<DiaryEntry> {
+  const response = await fetch(id ? `/api/entries/${id}` : "/api/entries", {
+    method: id ? "PUT" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const body = (await response.json().catch(() => ({}))) as { entry?: DiaryEntry; error?: string };
+  if (!response.ok || !body.entry) {
+    throw new Error(body.error || "保存失败");
+  }
+  return body.entry;
 }

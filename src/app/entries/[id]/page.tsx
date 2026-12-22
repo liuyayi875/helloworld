@@ -4,21 +4,22 @@ import { Suspense } from "react";
 import DeleteEntryButton from "@/components/DeleteEntryButton";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
 import PageHeader from "@/components/PageHeader";
-import SetupNotice from "@/components/SetupNotice";
-import { formatDate, requireUser } from "@/lib/diary";
+import UnauthorizedNotice from "@/components/UnauthorizedNotice";
+import { formatDate } from "@/lib/diary";
+import { getEntry } from "@/lib/entries";
+import { isUuid } from "@/lib/http";
+import { getOwner } from "@/lib/owner";
 import type { DiaryEntry } from "@/types/diary";
 
 type Params = Promise<{ id: string }>;
 
 async function loadEntry(id: string) {
-  const auth = await requireUser();
-  if (!auth.supabase) return { configured: false as const };
-  // 非法 id 直接当作不存在，避免数据库 uuid 解析报错
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) notFound();
-  const { data, error } = await auth.supabase.from("entries").select("*").eq("id", id).maybeSingle();
-  if (error) throw new Error("读取日志失败：" + error.message + "（请确认已在 Supabase 执行 supabase/schema.sql）");
-  if (!data) notFound();
-  return { configured: true as const, entry: data as DiaryEntry };
+  const owner = await getOwner();
+  if (!owner) return { authorized: false as const };
+  if (!isUuid(id)) notFound();
+  const entry = await getEntry(owner.sub, id);
+  if (!entry) notFound();
+  return { authorized: true as const, entry };
 }
 
 export default function EntryPage({ params }: { params: Params }) {
@@ -32,9 +33,12 @@ export default function EntryPage({ params }: { params: Params }) {
 async function EntryContent({ params }: { params: Params }) {
   const { id } = await params;
   const result = await loadEntry(id);
-  if (!result.configured) return <SetupNotice />;
+  if (!result.authorized) return <UnauthorizedNotice />;
   const { entry } = result;
+  return <EntryArticle entry={entry} />;
+}
 
+function EntryArticle({ entry }: { entry: DiaryEntry }) {
   return (
     <>
       <PageHeader

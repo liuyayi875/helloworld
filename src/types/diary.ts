@@ -1,4 +1,4 @@
-/** 一篇日志（对应 public.entries 表） */
+/** 一篇日志（对应 diary_entries 表） */
 export interface DiaryEntry {
   id: string;
   user_id: string;

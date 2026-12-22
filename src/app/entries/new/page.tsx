@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import MarkdownEditor from "@/components/MarkdownEditor";
 import PageHeader from "@/components/PageHeader";
-import SetupNotice from "@/components/SetupNotice";
-import { requireUser } from "@/lib/diary";
+import UnauthorizedNotice from "@/components/UnauthorizedNotice";
+import { getOwner } from "@/lib/owner";
 
 export default function NewEntryPage() {
   return (
@@ -13,8 +13,8 @@ export default function NewEntryPage() {
 }
 
 async function NewEntryContent() {
-  const auth = await requireUser();
-  if (!auth.supabase) return <SetupNotice />;
+  const owner = await getOwner();
+  if (!owner) return <UnauthorizedNotice />;
   return (
     <>
       <PageHeader title="写新日志" />

@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 
 export default function DeleteEntryButton({ id }: { id: string }) {
   const router = useRouter();
@@ -11,11 +10,10 @@ export default function DeleteEntryButton({ id }: { id: string }) {
   async function handleDelete() {
     if (!window.confirm("确定要删除这篇日志吗？删除后无法恢复。")) return;
     setLoading(true);
-    const supabase = createClient();
     try {
-      const { data, error } = await supabase.from("entries").delete().eq("id", id).select("id");
-      if (error) throw new Error(error.message);
-      if (!data || data.length === 0) throw new Error("没有找到这篇日志，可能已被删除");
+      const response = await fetch(`/api/entries/${id}`, { method: "DELETE" });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(body.error || "删除失败");
     } catch (err) {
       setLoading(false);
       window.alert("删除失败：" + (err instanceof Error ? err.message : "未知错误"));

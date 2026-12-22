@@ -1,21 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
-
-/** 获取服务端客户端与当前登录用户；未登录跳转 /login。未配置时 supabase 为 null。 */
-export async function requireUser(): Promise<
-  | { supabase: null; user: null }
-  | { supabase: SupabaseClient; user: { id: string; email?: string } }
-> {
-  const supabase = await createClient();
-  if (!supabase) return { supabase: null, user: null };
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
-  return { supabase, user: { id: user.id, email: user.email } };
-}
-
+/** 格式化日志日期为中文阅读格式。 */
 export function formatDate(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
   if (!y || !m || !d) return date;
@@ -34,7 +17,7 @@ export function excerpt(markdown: string, max = 120): string {
   return text.length > max ? text.slice(0, max) + "…" : text;
 }
 
-/** 转义 PostgREST ilike / or 过滤中的特殊字符 */
-export function escapeSearch(q: string): string {
-  return q.replace(/[\\%_,()"']/g, " ").trim();
+/** 去掉搜索词两端空白，供 SQL ilike 使用。 */
+export function normalizeSearch(q: string): string {
+  return q.trim();
 }
