@@ -6,11 +6,11 @@ export function formatDate(date: string): string {
   return `${y}年${m}月${d}日 星期${week}`;
 }
 
-/** 从 Markdown 中提取纯文本摘要 */
+/** 从 Markdown 中提取纯文本摘要。链接 URL 允许一层括号，避免 alert(1) 这类地址留下残片。 */
 export function excerpt(markdown: string, max = 120): string {
   const text = markdown
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/!\[[^\]]*\]\((?:[^()]|\([^)]*\))*\)/g, "")
+    .replace(/\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1")
     .replace(/[#>*_`~\-]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();

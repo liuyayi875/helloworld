@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
 import { deleteEntry, getEntry, updateEntry } from "@/lib/entries";
-import { isUuid, requireApiOwner } from "@/lib/http";
+import { isUuid, privateJson, requireApiOwner } from "@/lib/http";
 import type { DiaryEntryInput } from "@/types/diary";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -12,10 +11,10 @@ export async function GET(request: Request, context: RouteContext) {
   const auth = await requireApiOwner(request);
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  if (!isUuid(id)) return NextResponse.json({ error: "没有找到这篇日志" }, { status: 404 });
+  if (!isUuid(id)) return privateJson({ error: "没有找到这篇日志" }, 404);
   const entry = await getEntry(auth.owner.sub, id);
-  if (!entry) return NextResponse.json({ error: "没有找到这篇日志" }, { status: 404 });
-  return NextResponse.json({ entry });
+  if (!entry) return privateJson({ error: "没有找到这篇日志" }, 404);
+  return privateJson({ entry });
 }
 
 /**
@@ -25,14 +24,14 @@ export async function PUT(request: Request, context: RouteContext) {
   const auth = await requireApiOwner(request);
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  if (!isUuid(id)) return NextResponse.json({ error: "没有找到这篇日志" }, { status: 404 });
+  if (!isUuid(id)) return privateJson({ error: "没有找到这篇日志" }, 404);
 
   const input = parseEntryInput(await request.json().catch(() => null));
-  if (!input) return NextResponse.json({ error: "日志内容不完整" }, { status: 400 });
+  if (!input) return privateJson({ error: "日志内容不完整" }, 400);
 
   const entry = await updateEntry(auth.owner.sub, id, input);
-  if (!entry) return NextResponse.json({ error: "没有找到这篇日志，可能已被删除" }, { status: 404 });
-  return NextResponse.json({ entry });
+  if (!entry) return privateJson({ error: "没有找到这篇日志，可能已被删除" }, 404);
+  return privateJson({ entry });
 }
 
 /**
@@ -42,10 +41,10 @@ export async function DELETE(request: Request, context: RouteContext) {
   const auth = await requireApiOwner(request);
   if ("response" in auth) return auth.response;
   const { id } = await context.params;
-  if (!isUuid(id)) return NextResponse.json({ error: "没有找到这篇日志" }, { status: 404 });
+  if (!isUuid(id)) return privateJson({ error: "没有找到这篇日志" }, 404);
   const deleted = await deleteEntry(auth.owner.sub, id);
-  if (!deleted) return NextResponse.json({ error: "没有找到这篇日志，可能已被删除" }, { status: 404 });
-  return NextResponse.json({ ok: true });
+  if (!deleted) return privateJson({ error: "没有找到这篇日志，可能已被删除" }, 404);
+  return privateJson({ ok: true });
 }
 
 /**
@@ -57,8 +56,12 @@ function parseEntryInput(body: unknown): DiaryEntryInput | null {
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   const content = typeof raw.content === "string" ? raw.content : "";
   const entryDate = typeof raw.entry_date === "string" ? raw.entry_date : "";
-  if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) return null;
-  const tags = Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === "string") : [];
-  const mood = typeof raw.mood === "string" && raw.mood ? raw.mood : null;
+  if (!title || title.length > 200 || content.length > 200_000 || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
+    return null;
+  }
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.filter((t): t is string => typeof t === "string").slice(0, 20)
+    : [];
+  const mood = typeof raw.mood === "string" && raw.mood ? raw.mood.slice(0, 40) : null;
   return { title, content, entry_date: entryDate, tags, mood };
 }

@@ -1,22 +1,32 @@
 import { headers } from "next/headers";
 import { connection } from "next/server";
-import { getIdentity, type PersonIdentity } from "../../cursor/identity";
+import { getIdentity, type IdentityStage, type PersonIdentity } from "../../cursor/identity";
 
 /** 当前日记主人：Grok Build 签名身份中的个人访客。 */
 export type DiaryOwner = {
+  /** 写入数据库时使用的主人键。预览主机带 preview: 前缀，避免改到正式日志。 */
   sub: string;
   email: string;
   name: string;
+  stage: IdentityStage;
 };
+
+/**
+ * 预览主机与正式主机共用托管库时，用前缀把预览数据隔开。
+ */
+export function dataOwnerKey(identity: Pick<PersonIdentity, "sub" | "stage">): string {
+  return identity.stage === "preview" ? `preview:${identity.sub}` : identity.sub;
+}
 
 /**
  * 将已验证的个人身份映射为日记主人。API Key 不能当作日记主人。
  */
 function toOwner(identity: PersonIdentity): DiaryOwner {
   return {
-    sub: identity.sub,
+    sub: dataOwnerKey(identity),
     email: identity.email,
     name: identity.name,
+    stage: identity.stage,
   };
 }
 

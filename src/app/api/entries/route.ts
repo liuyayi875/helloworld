@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
 import { createEntry, listEntries } from "@/lib/entries";
-import { requireApiOwner } from "@/lib/http";
+import { privateJson, requireApiOwner } from "@/lib/http";
 import type { DiaryEntryInput } from "@/types/diary";
 
 /**
@@ -15,7 +14,7 @@ export async function GET(request: Request) {
   const q = (url.searchParams.get("q") ?? "").trim();
   const tag = (url.searchParams.get("tag") ?? "").trim();
   const entries = await listEntries(auth.owner.sub, q, tag);
-  return NextResponse.json({ entries });
+  return privateJson({ entries });
 }
 
 /**
@@ -28,10 +27,10 @@ export async function POST(request: Request) {
 
   const input = parseEntryInput(await request.json().catch(() => null));
   if (!input) {
-    return NextResponse.json({ error: "日志内容不完整" }, { status: 400 });
+    return privateJson({ error: "日志内容不完整" }, 400);
   }
   const entry = await createEntry(auth.owner.sub, input);
-  return NextResponse.json({ entry }, { status: 201 });
+  return privateJson({ entry }, 201);
 }
 
 /**
@@ -43,8 +42,12 @@ function parseEntryInput(body: unknown): DiaryEntryInput | null {
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
   const content = typeof raw.content === "string" ? raw.content : "";
   const entryDate = typeof raw.entry_date === "string" ? raw.entry_date : "";
-  if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) return null;
-  const tags = Array.isArray(raw.tags) ? raw.tags.filter((t): t is string => typeof t === "string") : [];
-  const mood = typeof raw.mood === "string" && raw.mood ? raw.mood : null;
+  if (!title || title.length > 200 || content.length > 200_000 || !/^\d{4}-\d{2}-\d{2}$/.test(entryDate)) {
+    return null;
+  }
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.filter((t): t is string => typeof t === "string").slice(0, 20)
+    : [];
+  const mood = typeof raw.mood === "string" && raw.mood ? raw.mood.slice(0, 40) : null;
   return { title, content, entry_date: entryDate, tags, mood };
 }
